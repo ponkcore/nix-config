@@ -4,22 +4,121 @@
 # kernel parameters (amd_pstate, iommu, NVMe quirks, the 8250 disable, etc.)
 # live in modules/hardware/ and are opted in per host.
 {
+  config,
   lib,
   pkgs,
   ...
-}: {
-  # Bootloader — systemd-boot with no menu (auto-boot default entry).
-  # configurationLimit caps the boot menu so old generations don't pile up
-  # in /boot. nix.gc.options separately deletes the underlying store paths.
-  boot.loader = {
-    systemd-boot = {
-      enable = true;
-      editor = false;
-      configurationLimit = 7;
-    };
-    efi.canTouchEfiVariables = true;
-    timeout = 0;
+}: let
+  # rEFInd-minimal theme (evanpurkhiser/rEFInd-minimal), pinned rev.
+  refind-minimal-theme = pkgs.fetchFromGitHub {
+    owner = "evanpurkhiser";
+    repo = "rEFInd-minimal";
+    rev = "56a06a4bd9ed76c05523a22017056dbecca4145d";
+    hash = "sha256-ALDa8bhgiHyIRmyGh8/1P56TvEG/gqC0qOqAWbtURyg=";
   };
+
+  # Flatten the theme into boot.loader.refind.additionalFiles entries:
+  #   { "themes/rEFInd-minimal/<relpath>" = <store file>; }
+  # README/LICENSE are skipped; everything else (theme.conf, background,
+  # selection pngs, icons/*) lands in <ESP>/efi/refind/themes/rEFInd-minimal/
+  # — the location both theme.conf and the `include` line resolve against.
+  refind-theme-files = let
+    walk = dir: rel:
+      lib.concatLists (
+        lib.mapAttrsToList (
+          name: type:
+            if type == "directory"
+            then walk (dir + "/${name}") "${rel}${name}/"
+            else
+              lib.optional (name != "README.md" && name != "LICENSE") {
+                name = "themes/rEFInd-minimal/${rel}${name}";
+                value = dir + "/${name}";
+              }
+        ) (builtins.readDir dir)
+      );
+  in
+    builtins.listToAttrs (walk refind-minimal-theme "");
+in {
+  # Bootloader — rEFInd with the rEFInd-minimal theme (replaced systemd-boot
+  # 2026-11-30): a menu at every boot, newest NixOS generation as the timeout
+  # default, Windows Boot Manager auto-detected from the second NVMe's own
+  # ESP. maxGenerations caps the menu so old generations don't pile up;
+  # nix.gc.options separately deletes the underlying store paths.
+  boot.loader = {
+    # nixpkgs 26.05 defaults grub.enable to true (!boot.isContainer), and the
+    # refind module — unlike systemd-boot/limine — does not mkDefault it off.
+    # Without this the grub devices assertion fails at eval.
+    grub.enable = false;
+    efi.canTouchEfiVariables = true;
+    # Menu countdown in seconds; the highlighted entry boots afterwards.
+    timeout = 10;
+    refind = {
+      enable = true;
+      maxGenerations = 7;
+      extraConfig = ''
+        # Manual stanzas + internal-disk scanning. "internal" is what finds
+        # \EFI\Microsoft\Boot\bootmgfw.efi on the Windows NVMe's own ESP;
+        # "manual" keeps the generated NixOS stanzas. No "firmware"/"external"
+        # tokens → no NVRAM "Reboot to ..." duplicates, no removable-media scan.
+        scanfor internal,manual
+        # Both ESPs carry a fallback EFI\BOOT\bootx64.efi (systemd-boot's and
+        # Windows'); without this rEFInd shows a "Fallback boot loader" tile
+        # per disk. The real boot paths (efi/refind/*, bootmgfw) are unaffected.
+        dont_scan_files bootx64.efi
+        include themes/rEFInd-minimal/theme.conf
+      '';
+      additionalFiles =
+        refind-theme-files
+        // {
+          # The theme lacks os_win8.png — rEFInd's icon hint for bootmgfw.efi
+          # is "win8" (scan.c SetLoaderDefaults), so the auto-detected Windows
+          # tile would fall back to os_unknown. Alias os_win.png under it.
+          "themes/rEFInd-minimal/icons/os_win8.png" = "${refind-minimal-theme}/icons/os_win.png";
+        };
+    };
+  };
+
+  # Vendored+patched rEFInd installer (refind-install.py in this directory).
+  # The stock nixpkgs script mis-handles specialisations (loader-less parent
+  # stanzas → a bogus nemo.efi loader, off-by-N default_selection) and emits
+  # no icons; the full patch list is documented in the vendored file header.
+  # boot.loader.refind.* options are consumed exactly as the upstream module
+  # consumes them — only the script differs.
+  system.build.installBootLoader = let
+    cfg = config.boot.loader.refind;
+    efi = config.boot.loader.efi;
+    refindInstallConfig = pkgs.writeText "refind-install.json" (
+      builtins.toJSON {
+        nixPath = config.nix.package;
+        efiBootMgrPath = pkgs.efibootmgr;
+        refindPath = cfg.package;
+        efiMountPoint = efi.efiSysMountPoint;
+        fileSystems = config.fileSystems;
+        luksDevices = config.boot.initrd.luks.devices;
+        canTouchEfiVariables = efi.canTouchEfiVariables;
+        efiRemovable = cfg.efiInstallAsRemovable;
+        maxGenerations =
+          if cfg.maxGenerations == null
+          then 0
+          else cfg.maxGenerations;
+        hostArchitecture = pkgs.stdenv.hostPlatform.parsed.cpu;
+        timeout =
+          if config.boot.loader.timeout != null
+          then config.boot.loader.timeout
+          else 10;
+        extraConfig = cfg.extraConfig;
+        additionalFiles = cfg.additionalFiles;
+      }
+    );
+  in
+    lib.mkForce (pkgs.replaceVarsWith {
+      src = ./refind-install.py;
+      isExecutable = true;
+      replacements = {
+        python3 = pkgs.python3.withPackages (python-packages: [python-packages.psutil]);
+        configPath = refindInstallConfig;
+      };
+    });
 
   # Quiet boot — shave every visible message between firmware and Plymouth.
   # consoleLogLevel = 3 allows KERN_ERR on the console (hardware errors,
