@@ -103,6 +103,13 @@ in {
         # ESP, so those cases scan and add nothing. Net effect: exactly
         # [shutdown, reboot] in the tools row.
         showtools shutdown,reboot,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest
+        # Silent launches: rEFInd's StartLoader/StartEFIImage print
+        # "Starting <kernel>\nUsing load options '<cmdline>'" in TEXT mode
+        # (launch_efi.c: Verbose = !UseGraphicsMode). use_graphics_for makes
+        # Linux/Windows entries launch in graphics mode — the screen stays on
+        # the themed background, no text dump between menu pick and Plymouth.
+        # Default is osx-only, which is why NixOS/Windows boots were noisy.
+        use_graphics_for osx,linux,windows
         # TEMPORARY — remove once the tools-row icons are verified on a real
         # boot: rEFInd logs its own icon load attempts to efi/refind/refind.log,
         # which turns "which icon failed" from guesswork into a read.
@@ -217,14 +224,50 @@ in {
     # is not a workflow here.
   ];
 
-  # Plymouth boot splash — abstract_ring theme from adi1090x collection.
-  # NOT disabling plymouth-quit: the script theme segfaults on keyboard
-  # input past multi-user.target. Plymouth's built-in shutdown services
-  # (plymouth-poweroff, plymouth-reboot) handle the shutdown splash.
+  # Plymouth splash — abstract_ring theme from the adi1090x collection,
+  # patched for multi-head: the stock script centers the spinner on
+  # display[0] (Window.GetWidth(0)), which is whatever head the DRM
+  # scan happened to list first — with an external monitor attached the
+  # animation drifted to the corner. Plymouth's script renderer keeps
+  # ONE virtual canvas sized max(all displays) with every display
+  # centered on it, so the index-less Window.GetWidth()/GetHeight()/
+  # GetX()/GetY() (the upstream themes' own pattern) centers a sprite
+  # in EVERY display simultaneously. The override patches exactly that.
   boot.plymouth = {
     enable = true;
     theme = "abstract_ring";
-    themePackages = [pkgs.adi1090x-plymouth-themes];
+    themePackages = [
+      # Multi-head centering patch on top of the single-theme override.
+      # (let-bound to keep the list element a plain package — a chained
+      # .override/.overrideAttrs expression in list position parses as a
+      # lambda and fails the package type check.)
+      #
+      # Patch goes through installPhase, NOT postInstall: the package
+      # overrides installPhase itself, and a custom installPhase never
+      # runs the postInstall hook — an overrideAttrs postInstall on this
+      # package is silently dead code (verified on an isolated build).
+      (let
+        base = pkgs.adi1090x-plymouth-themes.override {selected_themes = ["abstract_ring"];};
+      in
+        base.overrideAttrs (previousAttrs: {
+          installPhase =
+            previousAttrs.installPhase
+            + ''
+              # The stock script centers on display[0] (Window.GetWidth(0)):
+              # whatever head the DRM scan listed first — with an external
+              # monitor attached the spinner drifted into a corner. The
+              # script renderer keeps ONE virtual canvas (max of all
+              # displays) with every display centered on it, so the
+              # index-less Window.GetWidth()/GetHeight() centers the
+              # spinner in EVERY display simultaneously (upstream themes'
+              # own pattern).
+              script="$out/share/plymouth/themes/abstract_ring/abstract_ring.script"
+              substituteInPlace "$script" \
+                --replace-fail 'Window.GetWidth(0) / 2' 'Window.GetWidth() / 2' \
+                --replace-fail 'Window.GetHeight(0) / 2' 'Window.GetHeight() / 2'
+            '';
+        }))
+    ];
   };
 
   # ── Silent VT (removed on kernel 6.18) ──────────────────────────────
