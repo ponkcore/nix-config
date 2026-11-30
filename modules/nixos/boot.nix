@@ -44,16 +44,10 @@
   # rEFInd's own stock icon set → <ESP>/efi/refind/icons/ (DEFAULT_ICONS_DIR).
   # The NixOS module copies ONLY the binary to the ESP; egFindIcon's fallback
   # dir then does not exist, so every icon the theme lacks (scroll arrows,
-  # reboot, mouse, vol badges, ...) rendered as a DummyImage placeholder.
+  # mouse, vol badges, ...) rendered as a DummyImage placeholder. Kept even
+  # though the tools row is now limited explicitly: arrows/badges still
+  # come from here.
   refind-fallback-icons = flatten-esp-files "icons/" "${config.boot.loader.refind.package}/share/refind/icons";
-
-  # theme.conf with showtools extended to "shutdown,reboot" — the stock
-  # theme shows only shutdown; both are wanted. Deployed as an
-  # additionalFiles override of the theme's own file.
-  refind-theme-conf = pkgs.runCommand "refind-minimal-theme.conf" {} ''
-    cp ${refind-minimal-theme}/theme.conf $out
-    substituteInPlace $out --replace-fail 'showtools shutdown' 'showtools shutdown,reboot'
-  '';
 in {
   # Bootloader — rEFInd with the rEFInd-minimal theme (replaced systemd-boot
   # 2026-11-30): a menu at every boot, newest NixOS generation as the timeout
@@ -92,8 +86,25 @@ in {
         # Windows'); without this rEFInd shows a "Fallback boot loader" tile
         # per disk. The real boot paths (efi/refind/*, bootmgfw) are unaffected.
         dont_scan_files bootx64.efi
+        # rEFInd auto-DOUBLES every icon size on screens >=1921px wide
+        # (screen.c "Doubling icon sizes for HiDPI display") unless an
+        # explicit size was already set (HaveResized). This theme is a
+        # 48/128px-era set, so the doubling rendered every glyph at x2
+        # upscale — soft, style-broken icons across the whole menu.
+        # Pin the theme's native sizes; scaling disappears entirely.
+        big_icon_size 128
+        small_icon_size 48
+        # The upstream showtools handler is buggy (0.14.2): it fails to
+        # zero the 12-slot default set, so the listed tokens only
+        # OVERWRITE the head and the default tail survives — refind.log
+        # showed duplicate "Shut Down Computer"/"Reboot Computer" adds
+        # plus About and Reboot-into-firmware. Workaround: enumerate all
+        # 12 slots. memtest maps to a tool whose files are absent on this
+        # ESP, so those cases scan and add nothing. Net effect: exactly
+        # [shutdown, reboot] in the tools row.
+        showtools shutdown,reboot,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest,memtest
         # TEMPORARY — remove once the tools-row icons are verified on a real
-        # boot: rEFInd logs its own icon load attempts to efi/refind/refind_log.txt,
+        # boot: rEFInd logs its own icon load attempts to efi/refind/refind.log,
         # which turns "which icon failed" from guesswork into a read.
         log_level 4
         include themes/rEFInd-minimal/theme.conf
@@ -106,8 +117,6 @@ in {
           # is "win8" (scan.c SetLoaderDefaults), so the auto-detected Windows
           # tile would fall back to os_unknown. Alias os_win.png under it.
           "themes/rEFInd-minimal/icons/os_win8.png" = "${refind-minimal-theme}/icons/os_win.png";
-          # showtools shutdown,reboot (stock theme: shutdown only).
-          "themes/rEFInd-minimal/theme.conf" = refind-theme-conf;
         };
     };
   };
