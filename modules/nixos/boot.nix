@@ -17,12 +17,10 @@
     hash = "sha256-ALDa8bhgiHyIRmyGh8/1P56TvEG/gqC0qOqAWbtURyg=";
   };
 
-  # Flatten the theme into boot.loader.refind.additionalFiles entries:
-  #   { "themes/rEFInd-minimal/<relpath>" = <store file>; }
-  # README/LICENSE are skipped; everything else (theme.conf, background,
-  # selection pngs, icons/*) lands in <ESP>/efi/refind/themes/rEFInd-minimal/
-  # — the location both theme.conf and the `include` line resolve against.
-  refind-theme-files = let
+  # Flatten a directory tree into boot.loader.refind.additionalFiles
+  # entries: { "<prefix><relpath>" = <store file>; }
+  # README/LICENSE are skipped (documentation, not ESP payload).
+  flatten-esp-files = prefix: dir: let
     walk = dir: rel:
       lib.concatLists (
         lib.mapAttrsToList (
@@ -31,13 +29,31 @@
             then walk (dir + "/${name}") "${rel}${name}/"
             else
               lib.optional (name != "README.md" && name != "LICENSE") {
-                name = "themes/rEFInd-minimal/${rel}${name}";
+                name = "${prefix}${rel}${name}";
                 value = dir + "/${name}";
               }
         ) (builtins.readDir dir)
       );
   in
-    builtins.listToAttrs (walk refind-minimal-theme "");
+    builtins.listToAttrs (walk dir "");
+
+  # Theme tree → <ESP>/efi/refind/themes/rEFInd-minimal/ — the location
+  # both theme.conf and the `include` line resolve against.
+  refind-theme-files = flatten-esp-files "themes/rEFInd-minimal/" refind-minimal-theme;
+
+  # rEFInd's own stock icon set → <ESP>/efi/refind/icons/ (DEFAULT_ICONS_DIR).
+  # The NixOS module copies ONLY the binary to the ESP; egFindIcon's fallback
+  # dir then does not exist, so every icon the theme lacks (scroll arrows,
+  # reboot, mouse, vol badges, ...) rendered as a DummyImage placeholder.
+  refind-fallback-icons = flatten-esp-files "icons/" "${config.boot.loader.refind.package}/share/refind/icons";
+
+  # theme.conf with showtools extended to "shutdown,reboot" — the stock
+  # theme shows only shutdown; both are wanted. Deployed as an
+  # additionalFiles override of the theme's own file.
+  refind-theme-conf = pkgs.runCommand "refind-minimal-theme.conf" {} ''
+    cp ${refind-minimal-theme}/theme.conf $out
+    substituteInPlace $out --replace-fail 'showtools shutdown' 'showtools shutdown,reboot'
+  '';
 in {
   # Bootloader — rEFInd with the rEFInd-minimal theme (replaced systemd-boot
   # 2026-11-30): a menu at every boot, newest NixOS generation as the timeout
@@ -76,15 +92,22 @@ in {
         # Windows'); without this rEFInd shows a "Fallback boot loader" tile
         # per disk. The real boot paths (efi/refind/*, bootmgfw) are unaffected.
         dont_scan_files bootx64.efi
+        # TEMPORARY — remove once the tools-row icons are verified on a real
+        # boot: rEFInd logs its own icon load attempts to efi/refind/refind_log.txt,
+        # which turns "which icon failed" from guesswork into a read.
+        log_level 4
         include themes/rEFInd-minimal/theme.conf
       '';
       additionalFiles =
         refind-theme-files
+        // refind-fallback-icons
         // {
           # The theme lacks os_win8.png — rEFInd's icon hint for bootmgfw.efi
           # is "win8" (scan.c SetLoaderDefaults), so the auto-detected Windows
           # tile would fall back to os_unknown. Alias os_win.png under it.
           "themes/rEFInd-minimal/icons/os_win8.png" = "${refind-minimal-theme}/icons/os_win.png";
+          # showtools shutdown,reboot (stock theme: shutdown only).
+          "themes/rEFInd-minimal/theme.conf" = refind-theme-conf;
         };
     };
   };
