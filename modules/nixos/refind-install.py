@@ -27,10 +27,12 @@
 #    emitted — submenu stays lean; `nixos-rebuild --rollback` + the TAB
 #    submenu cover recovery.)
 #
-# 3. `default_selection 1` instead of stock 2/3. rEFInd digits are 1-based
-#    menu positions (menu.c FindMenuShortcutEntry + ShortcutDigit = '1'+i);
-#    stanzas are written newest-first, so "1" is the newest generation.
-#    Stock 2/3 booted the second/third-newest generation on timeout.
+# 3. `default_selection NixOS` instead of stock 2/3. rEFInd digits are
+#    1-based menu positions (menu.c FindMenuShortcutEntry + ShortcutDigit
+#    = '1'+i), but the row-0 order mixes auto-detected entries and
+#    stanzas — any positional digit is fragile. Title matching
+#    ("NixOS") is position-independent. Stock 2/3 booted the
+#    second/third-newest generation on timeout.
 #
 # 4. `import sys` added — stock references sys.stderr in the error path of
 #    main() without importing sys (NameError if the ESP sync ever failed).
@@ -269,12 +271,16 @@ def install_bootloader() -> None:
     last_gen_boot_spec = bootjson_to_bootspec(last_gen_json)
 
     config_file = str(config('extraConfig')) + '\n'
-    # PATCH 3: default_selection 1 — the first stanza is the newest
-    # generation (stanzas are emitted newest-first, rEFInd digits are
-    # 1-based menu positions). Stock 2/3 booted an older generation.
+    # PATCH 3: default_selection by TITLE ("NixOS"), not position — the
+    # menu row-0 order mixes auto-detected entries and stanzas, so any
+    # positional digit is fragile. Title matching is position-independent
+    # (menu.c FindMenuShortcutEntry: multi-char selectors match the first
+    # entry whose title contains the substring). Stock 2/3 pointed N menu
+    # positions back; with stanzas emitted newest-first digit "1" matched
+    # the newest generation, but auto-detected tiles can precede it.
     config_file += textwrap.dedent(f'''
         timeout {timeout}
-        default_selection 1
+        default_selection NixOS
     ''')
 
     config_file += textwrap.dedent('''

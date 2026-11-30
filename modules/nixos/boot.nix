@@ -41,9 +41,11 @@
 in {
   # Bootloader — rEFInd with the rEFInd-minimal theme (replaced systemd-boot
   # 2026-11-30): a menu at every boot, newest NixOS generation as the timeout
-  # default, Windows Boot Manager auto-detected from the second NVMe's own
-  # ESP. maxGenerations caps the menu so old generations don't pile up;
-  # nix.gc.options separately deletes the underlying store paths.
+  # default, Windows Boot Manager auto-detected from the Windows ESP.
+  # NOTE: /dev/nvmeXnY order is NOT stable across boots on this machine
+  # (it flipped after the first dual-boot reboot) — refer to ESPs by
+  # partuuid. maxGenerations caps the menu so old generations don't pile
+  # up; nix.gc.options separately deletes the underlying store paths.
   boot.loader = {
     # nixpkgs 26.05 defaults grub.enable to true (!boot.isContainer), and the
     # refind module — unlike systemd-boot/limine — does not mkDefault it off.
@@ -57,10 +59,19 @@ in {
       maxGenerations = 7;
       extraConfig = ''
         # Manual stanzas + internal-disk scanning. "internal" is what finds
-        # \EFI\Microsoft\Boot\bootmgfw.efi on the Windows NVMe's own ESP;
-        # "manual" keeps the generated NixOS stanzas. No "firmware"/"external"
+        # \EFI\Microsoft\Boot\bootmgfw.efi on the Windows ESP; "manual"
+        # keeps the generated NixOS stanzas. No "firmware"/"external"
         # tokens → no NVRAM "Reboot to ..." duplicates, no removable-media scan.
         scanfor internal,manual
+        # rEFInd walks every first-level \EFI\* subdir for *.efi/*.EFI
+        # (ScanLoaderDir), which resurrects the old systemd-boot files
+        # kept on this ESP as the F12 fallback: EFI/nixos/*-bzImage.EFI
+        # (a NixOS-iconed kernel tile) and EFI/systemd/systemd-bootx64.efi
+        # (an unknown-icon tile). Hide both dirs; the fallback stays
+        # bootable via the firmware "UEFI OS"/"Linux Boot Manager" entries.
+        # (The Windows ESP contributes only bootmgfw: its aux .efi files
+        # sit at EFI\Microsoft\Boot depth, below the one-level walk.)
+        dont_scan_dirs EFI/nixos,EFI/systemd
         # Both ESPs carry a fallback EFI\BOOT\bootx64.efi (systemd-boot's and
         # Windows'); without this rEFInd shows a "Fallback boot loader" tile
         # per disk. The real boot paths (efi/refind/*, bootmgfw) are unaffected.
