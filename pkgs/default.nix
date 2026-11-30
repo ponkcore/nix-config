@@ -55,12 +55,28 @@
   # stable channel.
   # Drop this overlay once ayugram-desktop >= 7 reaches nixpkgs 26.05.
   (_final: prev: {
-    ayugram-desktop =
-      (import inputs.nixpkgs-unstable {
+    ayugram-desktop = let
+      unstable = import inputs.nixpkgs-unstable {
         system = prev.stdenv.system;
         config = prev.config;
-      })
-      .ayugram-desktop;
+      };
+      ayugram = unstable.ayugram-desktop;
+    in
+      unstable.telegram-desktop.override {
+        pname = "ayugram-desktop";
+        # AyuGram embeds a minimal static ICU. Hide its symbols so the
+        # dynamically loaded WebKit uses its own complete ICU data instead.
+        unwrapped = ayugram.unwrapped.overrideAttrs (old: {
+          postPatch =
+            (old.postPatch or "")
+            + ''
+              substituteInPlace Telegram/lib_icu/CMakeLists.txt \
+                --replace-fail 'add_library(icu_regex_minimal STATIC)' \
+                  'add_library(icu_regex_minimal STATIC)
+              set_target_properties(icu_regex_minimal PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)'
+            '';
+        });
+      };
   })
 
   # bun2nix overlay — required by pkgs/letta-code for fetchBunDeps

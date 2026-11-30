@@ -48,6 +48,8 @@ hardware profiles to import, run `nixos-install`. That's it.
   C++ source-level fingerprint patches) packaged declaratively with
   per-profile seeds, screen/deviceMemory/hardware spoofing, and
   launcher integration.
+- **Desktop portals** — user and system profile binaries are available to
+  portal services for application discovery and opening links and files.
 - **Reaper timers** — HM-backup files (weekly purge).
 - **Sysctl hardening pass** — `kexec_load_disabled`, redirect/source-
   route refusal, strict rp_filter, log_martians, tcp_rfc1337, etc.

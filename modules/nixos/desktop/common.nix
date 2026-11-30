@@ -43,6 +43,12 @@
   # registration chatter on screen. Routing them to the journal keeps
   # the handoff visually clean and the diagnostics still grep'able via
   # `journalctl --user -u xdg-desktop-portal*`.
+  # GIO filters desktop entries with TryExec against the service PATH and
+  # launches their Exec commands there. Include both Nix profiles so the
+  # portal can resolve user-installed browsers, editors, and applications.
+  systemd.user.services.xdg-desktop-portal.path = ["/etc/profiles/per-user/%u" "/run/current-system/sw"];
+  systemd.user.services.xdg-desktop-portal-gtk.path = ["/etc/profiles/per-user/%u" "/run/current-system/sw"];
+
   systemd.user.services.xdg-desktop-portal.serviceConfig = {
     StandardOutput = "journal";
     StandardError = "journal";
