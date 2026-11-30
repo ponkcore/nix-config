@@ -15,13 +15,17 @@
 #    os_kernels.png/os_linux.png), so generations showed a generic penguin
 #    while the theme ships a proper os_nixos.png.
 #
-# 2. A generation with specialisations is emitted as a DIRECTLY BOOTABLE
-#    parent stanza (loader/initrd/options of the default bootspec inline)
-#    with the non-default specialisations as submenuentries. Stock emitted
-#    a loader-less parent menuentry — rEFInd's stanza parser then invents a
-#    bogus `loader \EFI\BOOT\nemo.efi` (config.c AddStanzaEntries), so both
-#    Enter and the timeout would try to launch a nonexistent file instead
-#    of booting the default variant.
+# 2. Emission restructured to ONE bootable tile per profile ("NixOS"),
+#    booting the newest generation's default variant directly; TAB opens
+#    a submenu holding the newest generation's specialisations AND the
+#    older generations (default variants) as a boot-level rollback net.
+#    Stock emitted one tile PER GENERATION, and generations with
+#    specialisations as loader-less parent menuentries — rEFInd's stanza
+#    parser then invents a bogus `loader \EFI\BOOT\nemo.efi` (config.c
+#    AddStanzaEntries), so Enter/timeout could never boot the default
+#    variant. (Older generations' specialisation variants are not
+#    emitted — submenu stays lean; `nixos-rebuild --rollback` + the TAB
+#    submenu cover recovery.)
 #
 # 3. `default_selection 1` instead of stock 2/3. rEFInd digits are 1-based
 #    menu positions (menu.c FindMenuShortcutEntry + ShortcutDigit = '1'+i);
@@ -31,8 +35,8 @@
 # 4. `import sys` added — stock references sys.stderr in the error path of
 #    main() without importing sys (NameError if the ESP sync ever failed).
 #
-# 5. Titles shortened: "NixOS Generation <N>" for the default profile
-#    (stock prefixed "default profile").
+# 5. Titles: main tile is plain "NixOS"; submenu rollback entries are
+#    "NixOS Generation <N>" (stock prefixed "default profile" everywhere).
 
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -164,7 +168,7 @@ def bootjson_to_bootspec(bootjson: dict) -> BootSpec:
     )
 
 
-def config_entry(is_sub: bool, bootspec: BootSpec, label: str, time: str, open_only: bool = False) -> str:
+def config_entry(is_sub: bool, bootspec: BootSpec, label: str, open_only: bool = False) -> str:
     entry = ""
     if is_sub:
         entry += 'sub'
@@ -182,29 +186,29 @@ def config_entry(is_sub: bool, bootspec: BootSpec, label: str, time: str, open_o
     return entry
 
 
-def generate_config_entry(profile: str, gen: str, special: bool, group_name: str) -> str:
-    time = datetime.datetime.fromtimestamp(os.stat(get_system_path(profile,gen), follow_symlinks=False).st_mtime).strftime("%F %H:%M:%S")
+def load_bootspec(profile: str, gen) -> BootSpec:
     boot_json = json.load(open(os.path.join(get_system_path(profile, gen), 'boot.json'), 'r'))
-    boot_spec = bootjson_to_bootspec(boot_json)
+    return bootjson_to_bootspec(boot_json)
 
-    specialisation_list = boot_spec.specialisations.items()
 
-    # PATCH 5: short title for the default profile.
-    if profile == 'system':
-        title = f'NixOS Generation {gen}'
-    else:
-        title = f'NixOS profile \'{profile}\' Generation {gen}'
+def generate_profile_entry(profile: str, gens: list) -> str:
+    # PATCH 2: one bootable tile per profile. The tile boots the newest
+    # generation's default variant; TAB opens a submenu with the newest
+    # generation's specialisations and the older generations (default
+    # variants only) as a boot-level rollback net.
+    gens = sorted(gens, key=lambda x: x, reverse=True)
+    newest_spec = load_bootspec(profile, gens[0])
+    title = 'NixOS' if profile == 'system' else f'NixOS profile \'{profile}\''
 
-    # PATCH 2: the parent stanza itself carries the default bootspec's
-    # loader/initrd/options (directly bootable); non-default
-    # specialisations become submenuentries inside it (TAB to open).
-    entry = config_entry(False, boot_spec, title, str(time), open_only=len(specialisation_list) > 0)
+    entry = config_entry(False, newest_spec, title, open_only=True)
 
-    for spec, spec_boot_spec in specialisation_list:
-        entry += config_entry(True, spec_boot_spec, f'{spec}', str(time))
+    for spec, spec_boot_spec in newest_spec.specialisations.items():
+        entry += config_entry(True, spec_boot_spec, f'{spec}')
 
-    if len(specialisation_list) > 0:
-        entry += '}\n'
+    for gen in gens[1:]:
+        entry += config_entry(True, load_bootspec(profile, gen), f'NixOS Generation {gen}')
+
+    entry += '}\n'
     return entry
 
 
@@ -278,12 +282,7 @@ def install_bootloader() -> None:
     ''')
 
     for (profile, gens) in profiles:
-        group_name = 'default profile' if profile == 'system' else f"profile '{profile}'"
-        isFirst = True
-
-        for gen in sorted(gens, key=lambda x: x, reverse=True):
-            config_file += generate_config_entry(profile, gen, isFirst, group_name)
-            isFirst = False
+        config_file += generate_profile_entry(profile, gens)
 
     config_file_path = os.path.join(refind_dir, 'refind.conf')
     config_file += '\n# NixOS boot entries end here\n\n'
