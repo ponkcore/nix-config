@@ -106,14 +106,16 @@ in {
         # Silent launches: rEFInd's StartLoader/StartEFIImage print
         # "Starting <kernel>\nUsing load options '<cmdline>'" in TEXT mode
         # (launch_efi.c: Verbose = !UseGraphicsMode). use_graphics_for makes
-        # Linux/Windows entries launch in graphics mode — the screen stays on
-        # the themed background, no text dump between menu pick and Plymouth.
-        # Default is osx-only, which is why NixOS/Windows boots were noisy.
-        use_graphics_for osx,linux,windows
-        # TEMPORARY — remove once the tools-row icons are verified on a real
-        # boot: rEFInd logs its own icon load attempts to efi/refind/refind.log,
-        # which turns "which icon failed" from guesswork into a read.
-        log_level 4
+        # Linux entries launch in graphics mode — the screen stays on the
+        # themed background, no text dump between menu pick and Plymouth.
+        # Default is osx-only, which is why NixOS boots were noisy.
+        # Windows is deliberately NOT in the list: with a graphics handoff
+        # bootmgfw inherits rEFInd's framebuffer and falls back to its
+        # basic-display spinner (tiny black box on a white background —
+        # user-rejected look). In text mode Windows Boot Manager brings up
+        # its own native video mode and full splash; the two "Starting"
+        # lines flash for a fraction of a second before that.
+        use_graphics_for osx,linux
         include themes/rEFInd-minimal/theme.conf
       '';
       additionalFiles =
@@ -253,18 +255,30 @@ in {
           installPhase =
             previousAttrs.installPhase
             + ''
-              # The stock script centers on display[0] (Window.GetWidth(0)):
-              # whatever head the DRM scan listed first — with an external
-              # monitor attached the spinner drifted into a corner. The
-              # script renderer keeps ONE virtual canvas (max of all
-              # displays) with every display centered on it, so the
-              # index-less Window.GetWidth()/GetHeight() centers the
-              # spinner in EVERY display simultaneously (upstream themes'
-              # own pattern).
-              script="$out/share/plymouth/themes/abstract_ring/abstract_ring.script"
-              substituteInPlace "$script" \
-                --replace-fail 'Window.GetWidth(0) / 2' 'Window.GetWidth() / 2' \
-                --replace-fail 'Window.GetHeight(0) / 2' 'Window.GetHeight() / 2'
+                        # The stock script centers on display[0] (Window.GetWidth(0)):
+                        # whatever head the DRM scan listed first — with an external
+                        # monitor attached the spinner drifted into a corner. The
+                        # script renderer keeps ONE virtual canvas (max of all
+                        # displays) with every display centered on it, so the
+                        # index-less Window.GetWidth()/GetHeight() centers the
+                        # spinner in EVERY display simultaneously (upstream themes'
+                        # own pattern).
+                        script="$out/share/plymouth/themes/abstract_ring/abstract_ring.script"
+                        substituteInPlace "$script" \
+                          --replace-fail 'Window.GetWidth(0) / 2' 'Window.GetWidth() / 2' \
+                          --replace-fail 'Window.GetHeight(0) / 2' 'Window.GetHeight() / 2'
+                        # Displays are hot-added during early boot (DRM brings heads
+                        # up one by one, order varies). The stock script positions the
+                        # sprite ONCE at startup, so a display added later resizes the
+                        # virtual canvas and leaves the sprite stuck off-center (the
+                        # corner-drift at boot, while shutdown — all heads already
+                        # known — looked fine). Re-anchor the sprite in the refresh
+                        # callback, which runs every frame against CURRENT canvas
+                        # coordinates.
+                        substituteInPlace "$script" \
+                          --replace-fail 'flyingman_sprite.SetImage(flyingman_image[Math.Int(progress / 2) % 41]);' 'flyingman_sprite.SetImage(flyingman_image[Math.Int(progress / 2) % 41]);
+              flyingman_sprite.SetX(Window.GetX() + (Window.GetWidth() / 2 - flyingman_image[0].GetWidth() / 2));
+              flyingman_sprite.SetY(Window.GetY() + (Window.GetHeight() / 2 - flyingman_image[0].GetHeight() / 2));'
             '';
         }))
     ];
