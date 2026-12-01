@@ -12,11 +12,11 @@
   fetchurl,
 }: let
   pname = "oh-my-pi";
-  version = "19.1.1";
+  version = "19.4.0";
 
   src = fetchurl {
     url = "https://github.com/can1357/oh-my-pi/releases/download/v${version}/omp-linux-x64";
-    hash = "sha256-BOlJD5OU2m1oBEdMwuQes9GPjiYhXfSzS91K1MDYpAE=";
+    hash = "sha256-LxxFX1wp00lgiXH7sPKxiOlIaJJP1EfvUQesQyCUY/U=";
   };
 
   inherit (stdenv.cc.bintools) dynamicLinker;
